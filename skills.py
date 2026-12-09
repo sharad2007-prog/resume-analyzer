@@ -1,4 +1,4 @@
-"""Skill dictionary: canonical skill name -> list of ways people write it."""
+"""Canonical technical skill names mapped to common resume/JD aliases."""
 
 SKILLS = {
     # Languages
@@ -16,7 +16,7 @@ SKILLS = {
     "Swift": ["swift"],
     "SQL": ["sql", "mysql", "postgresql", "postgres", "sqlite", "sql server"],
     "R": ["r programming"],
-    # Web
+    # Web development
     "HTML": ["html", "html5"],
     "CSS": ["css", "css3"],
     "React": ["react", "react.js", "reactjs"],
@@ -30,14 +30,14 @@ SKILLS = {
     "Spring Boot": ["spring boot", "springboot"],
     "Tailwind": ["tailwind", "tailwindcss"],
     "Bootstrap": ["bootstrap"],
-    "REST APIs": ["rest", "rest api", "rest apis", "restful", "restful api", "restful apis", "api", "apis"],
+    "REST APIs": ["rest api", "rest apis", "restful api", "restful apis"],
     # Databases
     "MongoDB": ["mongodb", "mongo"],
     "Redis": ["redis"],
-    "DBMS": ["dbms", "database management", "databases", "database"],
-    # Tools / cloud / devops
+    "DBMS": ["dbms", "database management system"],
+    # Tools, cloud, and DevOps
     "Git": ["git", "github", "gitlab", "version control"],
-    "Docker": ["docker", "containers", "containerization"],
+    "Docker": ["docker", "containerization"],
     "Kubernetes": ["kubernetes", "k8s"],
     "AWS": ["aws", "amazon web services", "ec2", "s3"],
     "Azure": ["azure"],
@@ -46,16 +46,19 @@ SKILLS = {
     "CI/CD": ["ci/cd", "cicd", "jenkins", "github actions"],
     "Postman": ["postman"],
     "Firebase": ["firebase"],
-    # CS fundamentals
+    # Computer science fundamentals
     "Data Structures": ["data structures", "dsa"],
     "Algorithms": ["algorithms", "algorithm"],
     "OOP": ["oop", "oops", "object oriented", "object-oriented"],
     "Operating Systems": ["operating systems", "operating system"],
     "Computer Networks": ["computer networks", "networking"],
-    "Problem Solving": ["problem solving", "problem-solving", "competitive programming", "leetcode", "codechef", "codeforces"],
+    "Problem Solving": [
+        "problem solving", "problem-solving", "competitive programming",
+        "leetcode", "codechef", "codeforces",
+    ],
     "System Design": ["system design"],
-    # Data / ML
-    "Machine Learning": ["machine learning", "ml"],
+    # Data and machine learning
+    "Machine Learning": ["machine learning"],
     "Deep Learning": ["deep learning", "neural networks"],
     "NLP": ["nlp", "natural language processing"],
     "TensorFlow": ["tensorflow"],
@@ -67,7 +70,7 @@ SKILLS = {
     "Power BI": ["power bi", "powerbi"],
     "Tableau": ["tableau"],
     "Excel": ["excel"],
-    # Process / soft
+    # Process and collaboration
     "Agile": ["agile", "scrum"],
     "Communication": ["communication"],
     "Teamwork": ["teamwork", "collaboration", "collaborate"],
