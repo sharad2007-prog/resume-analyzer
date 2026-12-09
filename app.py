@@ -1,4 +1,5 @@
 import re
+from io import BytesIO
 
 from flask import Flask, jsonify, render_template, request
 from pypdf import PdfReader
@@ -8,9 +9,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from skills import SKILLS
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # 5 MB upload limit
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # 5 MB
 
-# Words that show up in resumes/JDs but say nothing about skills
 EXTRA_STOP_WORDS = {
     "experience", "work", "working", "team", "teams", "ability", "strong",
     "good", "years", "year", "required", "preferred", "role", "job",
@@ -21,74 +21,114 @@ STOP_WORDS = set(ENGLISH_STOP_WORDS) | EXTRA_STOP_WORDS
 
 
 def build_patterns():
-    """One regex per skill. Boundaries stop 'java' matching inside 'javascript'."""
+    """Compile aliases with boundaries so Java does not match JavaScript."""
     patterns = {}
     for skill, aliases in SKILLS.items():
-        alt = "|".join(re.escape(a) for a in sorted(aliases, key=len, reverse=True))
-        patterns[skill] = re.compile(rf"(?<![a-z0-9+#])(?:{alt})(?![a-z0-9+#])")
+        alternatives = "|".join(
+            re.escape(alias) for alias in sorted(aliases, key=len, reverse=True)
+        )
+        patterns[skill] = re.compile(
+            rf"(?<![a-z0-9+#])(?:{alternatives})(?![a-z0-9+#])",
+            re.IGNORECASE,
+        )
     return patterns
 
 
-PATTERNS = build_patterns()
-
-
-def extract_pdf_text(file_storage):
-    """Read all text out of an uploaded PDF."""
-    reader = PdfReader(file_storage)
-    pages = [page.extract_text() or "" for page in reader.pages]
-    return "\n".join(pages)
+SKILL_PATTERNS = build_patterns()
 
 
 def clean(text):
-    text = text.lower()
-    text = re.sub(r"[^a-z0-9+#./\-\s]", " ", text)  # keep c++, c#, node.js, ci/cd style tokens
+    """Normalize text while retaining symbols used in technical skills."""
+    text = (text or "").lower()
+    text = re.sub(r"[^a-z0-9+#./\-\s]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def find_skills(text):
-    """Return the set of known skills mentioned in the text."""
-    t = clean(text)
-    return {skill for skill, pat in PATTERNS.items() if pat.search(t)}
+    normalized = clean(text)
+    return {name for name, pattern in SKILL_PATTERNS.items() if pattern.search(normalized)}
+
+
+def extract_pdf_text(file_storage):
+    """Validate the PDF signature and extract text from all pages."""
+    raw = file_storage.read()
+    file_storage.stream.seek(0)
+    if not raw.startswith(b"%PDF-"):
+        raise ValueError("The uploaded file is not a valid PDF.")
+    reader = PdfReader(BytesIO(raw), strict=False)
+    if reader.is_encrypted:
+        raise ValueError("Password-protected PDFs are not supported.")
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def calculate_similarity(resume_text, job_text):
+    """Return TF-IDF cosine similarity; safely handle empty vocabularies."""
+    if not resume_text.strip() or not job_text.strip():
+        return 0.0
+    try:
+        vectorizer = TfidfVectorizer(
+            stop_words=list(STOP_WORDS),
+            ngram_range=(1, 2),
+            sublinear_tf=True,
+        )
+        matrix = vectorizer.fit_transform([resume_text, job_text])
+        return float(cosine_similarity(matrix[0:1], matrix[1:2])[0][0])
+    except ValueError:
+        # For example, both texts may contain only stop words.
+        return 0.0
 
 
 def analyze(resume_text, jd_text):
-    resume_clean, jd_clean = clean(resume_text), clean(jd_text)
+    resume_clean = clean(resume_text)
+    jd_clean = clean(jd_text)
+    similarity = calculate_similarity(resume_clean, jd_clean)
 
-    # 1. Overall wording similarity (TF-IDF + cosine)
-    vec = TfidfVectorizer(stop_words=list(STOP_WORDS), ngram_range=(1, 2))
-    matrix = vec.fit_transform([resume_clean, jd_clean])
-    similarity = float(cosine_similarity(matrix[0], matrix[1])[0][0])
-
-    # 2. Skill coverage: how many of the job's skills appear in the resume
-    jd_skills = find_skills(jd_text)
+    job_skills = find_skills(jd_text)
     resume_skills = find_skills(resume_text)
-    matched = sorted(jd_skills & resume_skills)
-    missing = sorted(jd_skills - resume_skills)
-    extra = sorted(resume_skills - jd_skills)
-    coverage = len(matched) / len(jd_skills) if jd_skills else 0.0
+    matched = sorted(job_skills & resume_skills)
+    missing = sorted(job_skills - resume_skills)
+    extra = sorted(resume_skills - job_skills)
 
-    # Skills carry most of the weight; similarity is a small bonus
-    if jd_skills:
-        score = round((0.8 * coverage + 0.2 * min(similarity * 2, 1.0)) * 100)
+    coverage = len(matched) / len(job_skills) if job_skills else 0.0
+    # This is a transparent heuristic, not a real ATS ranking or hiring prediction.
+    if job_skills:
+        score = round((0.75 * coverage + 0.25 * similarity) * 100)
     else:
         score = round(similarity * 100)
 
-    # 3. Tips
     tips = []
-    if not jd_skills:
-        tips.append("I couldn't find known tech skills in this job description. Paste the full posting, including requirements.")
-    if score < 50 and jd_skills:
-        tips.append("Your resume overlaps weakly with this job. Tailor your skills and project bullets to it.")
+    if not job_skills:
+        tips.append(
+            "No recognized skills were detected in the job description. "
+            "Include its technical requirements for a more useful comparison."
+        )
     if missing:
-        tips.append("Add the missing skills below where they honestly apply (skills section, projects, experience).")
+        tips.append(
+            "Review the missing skills and add them only where your actual "
+            "experience, projects, or coursework supports them."
+        )
     if len(resume_text.split()) < 150:
-        tips.append("Your resume looks short. Add detail on projects, tools used, and outcomes.")
+        tips.append(
+            "Your resume has relatively little readable text. Consider adding "
+            "specific project details, tools, and measurable outcomes."
+        )
     if not re.search(r"\d", resume_text):
-        tips.append("Add numbers (users, speedups, accuracy, team size) to make your impact concrete.")
-    if not re.search(r"github\.com|linkedin\.com", resume_text.lower()):
-        tips.append("Include your GitHub and LinkedIn links.")
+        tips.append(
+            "Where accurate, quantify project impact with metrics such as "
+            "load time, records processed, or users supported."
+        )
+    if not re.search(r"github\.com|linkedin\.com", resume_text, re.IGNORECASE):
+        tips.append("Consider including your GitHub and LinkedIn profile links.")
+    if score < 50 and job_skills:
+        tips.append(
+            "Tailor your project and experience descriptions to the role, "
+            "without adding skills you do not have."
+        )
     if not tips:
-        tips.append("Strong match. Double-check formatting and keep bullets short and results-focused.")
+        tips.append(
+            "Good overlap detected. Review the suggestions and proofread your "
+            "resume before applying."
+        )
 
     return {
         "score": score,
@@ -96,8 +136,13 @@ def analyze(resume_text, jd_text):
         "coverage": round(coverage * 100),
         "matched": matched,
         "missing": missing,
-        "extra": extra[:30],
+        "extra": extra,
+        "job_skill_count": len(job_skills),
         "tips": tips,
+        "score_note": (
+            "This score is an estimate based on detected skills and text similarity. "
+            "It is not an official ATS score or a prediction of interview selection."
+        ),
     }
 
 
@@ -108,26 +153,36 @@ def index():
 
 @app.route("/analyze", methods=["POST"])
 def analyze_route():
-    jd_text = request.form.get("job_description", "").strip()
-    file = request.files.get("resume")
+    job_text = request.form.get("job_description", "").strip()
+    uploaded_file = request.files.get("resume")
 
-    if not file or file.filename == "":
+    if not uploaded_file or not uploaded_file.filename:
         return jsonify({"error": "Please upload your resume as a PDF."}), 400
-    if not file.filename.lower().endswith(".pdf"):
+    if not uploaded_file.filename.lower().endswith(".pdf"):
         return jsonify({"error": "Only PDF files are supported."}), 400
-    if len(jd_text) < 30:
-        return jsonify({"error": "Please paste a longer job description."}), 400
+    if len(job_text) < 30:
+        return jsonify({"error": "Please paste a job description with at least 30 characters."}), 400
 
     try:
-        resume_text = extract_pdf_text(file)
+        resume_text = extract_pdf_text(uploaded_file)
     except Exception:
-        return jsonify({"error": "Could not read that PDF. Try another file."}), 400
+        app.logger.exception("Resume PDF could not be processed")
+        return jsonify({
+            "error": "We couldn't read this PDF. Check that it is a valid, unlocked PDF and try again."
+        }), 400
 
     if len(resume_text.strip()) < 50:
-        return jsonify({"error": "No readable text found. Is the PDF a scanned image?"}), 400
+        return jsonify({
+            "error": "No readable text was found. Scanned/image-only PDFs are not supported yet."
+        }), 400
 
-    return jsonify(analyze(resume_text, jd_text))
+    return jsonify(analyze(resume_text, job_text))
+
+
+@app.errorhandler(413)
+def file_too_large(_error):
+    return jsonify({"error": "File is too large. Please upload a PDF smaller than 5 MB."}), 413
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=False)
